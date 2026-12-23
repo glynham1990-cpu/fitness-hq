@@ -40,4 +40,71 @@ async function savePrefs(){state.phase=document.getElementById('phase').value;st
 function fileToData(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(blob)})}async function exportBackup(){const photos=[];for(const p of state.photos){const rec=await get('photos',p.id);if(rec?.blob)photos.push({...p,data:await fileToData(rec.blob),type:rec.blob.type})}const payload={app:'Fitness HQ',version:1,exportedAt:new Date().toISOString(),state,photos};const blob=new Blob([JSON.stringify(payload)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fitness-hq-backup-'+today()+'.json';a.click();URL.revokeObjectURL(a.href);toast('Backup exported')}
 async function importBackup(file){if(!file)return;try{const data=JSON.parse(await file.text());if(data.app!=='Fitness HQ'||!data.state)throw Error('Invalid backup');if(!confirm('Restore this backup? Current app data will be replaced.'))return;state=data.state;for(const p of await all('photos'))await del('photos',p.id);state.photos=[];for(const p of data.photos||[]){const blob=await (await fetch(p.data)).blob();await put('photos',{id:p.id,blob:new Blob([blob],{type:p.type||blob.type})});state.photos.push({id:p.id,date:p.date,pose:p.pose})}await save();setTheme(state.theme||'dark');go('home');toast('Backup restored')}catch(e){alert('Could not restore backup: '+e.message)}}async function clearAll(){if(!confirm('Permanently delete all workouts, weigh-ins and photos from this browser? Export a backup first if you want to keep them.'))return;for(const p of await all('photos'))await del('photos',p.id);state={theme:state.theme,weight:[],workouts:[],photos:[],phase:'Maintenance',target:138,profile:{unit:'lb'}};await save();render();toast('App data cleared')}
 (async()=>{try{db=await openDB();const saved=await get('state','main');if(saved)state={...state,...saved};state.exerciseSettings=state.exerciseSettings||{};for(const cfg of Object.values(state.exerciseSettings)){if(Number(cfg.increment||0)<=1.25)cfg.increment=2.5;}state.photos=state.photos||[];setTheme(state.theme||'dark');render();if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});}catch(e){document.getElementById('main').innerHTML='<div class="card">Could not initialise local storage. Please open this app in a modern browser with site storage enabled.</div>';}})();
+</script><script>
+// Fitness HQ 0.8: paste immediately before </body> in index.html
+const originalMore08=morePage;
+morePage=function(m){originalMore08(m);m.innerHTML=m.innerHTML.replace("Version 0.7.","Version 0.8.");};
+const upper2=templates.find(t=>t.name==='Upper 2');
+upper2.focus='Back emphasis';
+upper2.exercises=['Incline Dumbbell Press','Wide-Grip Seated Cable Row','Single-Arm Machine Pulldown','Kelso Shrug','Incline Cable Fly','Left Side Cable Fly','Cable Lateral Raise','Overhead Cable Triceps Extension'];
+const presets08={
+'Incline Dumbbell Press':['normal','normal','backoff'],
+'Wide-Grip Seated Cable Row':['normal','normal','backoff'],
+'Single-Arm Machine Pulldown':['normal','normal','normal'],
+'Kelso Shrug':['normal','normal'], 'Incline Cable Fly':['normal','normal'],
+'Left Side Cable Fly':['normal','normal'], 'Cable Lateral Raise':['normal','normal','normal'],
+'Overhead Cable Triceps Extension':['normal','normal','normal']};
+const originalStart08=startWorkout;
+startWorkout=function(name){
+ originalStart08(name);
+ if(name==='Upper 2') activeWorkout.exercises.forEach(e=>{
+  if(!previousExercise(e.name)) e.sets=(presets08[e.name]||['normal','normal']).map(type=>({weight:'',reps:'',rir:'',quality:'',type}));
+  else e.sets.forEach(s=>{s.type=s.drop?'drop':'normal'});
+ });
+ renderWorkoutEditor();
+};
+const kind08=s=>s.type||(s.drop?'drop':'normal');
+const originalAdvice08=progressionAdvice;
+progressionAdvice=function(name,range){
+ // Compare only normal working sets, never back-offs, drops or warm-ups.
+ const sessions=[...state.workouts].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+ const matches=[];
+ for(const w of sessions){const e=(w.exercises||[]).find(x=>x.name.toLowerCase()===name.toLowerCase());if(!e)continue;
+ const sets=(e.sets||[]).filter(s=>kind08(s)==='normal'&&s.weight!==''&&s.reps!=='');
+ if(sets.length)matches.push(sets);if(matches.length===2)break;}
+ if(matches.length<2)return null;
+ const [a,b]=matches, all=[...a,...b], load=Number(a[0].weight);
+ if(a.length!==b.length||!all.every(s=>Number(s.reps)>=range.max&&Math.abs(Number(s.weight)-load)<0.001))return null;
+ if(all.some(s=>s.quality==='red'))return {status:'review',message:'Review execution before increasing the load.'};
+ if(!all.every(s=>s.quality==='green'))return {status:'hold',message:'Hold the load until all normal working sets are green.'};
+ return {status:'increase',weight:Number((load+range.increment).toFixed(2)),previous:load,increment:range.increment};
+};
+function capture08(){if(!activeWorkout)return;for(const [id,k] of [['wname','name'],['wdate','date'],['wnotes','notes']]){const el=document.getElementById(id);if(el)activeWorkout[k]=el.value;}}
+function redraw08(){capture08();renderWorkoutEditor();}
+function addKind08(i,type){capture08();const sets=activeWorkout.exercises[i].sets;const last=sets[sets.length-1]||{};sets.push({type,drop:type==='drop',weight:last.weight??'',reps:'',rir:'',quality:''});closeModal();renderWorkoutEditor();}
+function setMenu08(i){capture08();modal('Add a set',`<div class="stack" style="margin-top:14px">${[['normal','Normal set'],['backoff','Back-off set'],['drop','Drop set'],['warmup','Warm-up set']].map(([t,l])=>`<button class="btn secondary full" onclick="addKind08(${i},'${t}')">${l}</button>`).join('')}</div>`);}
+function move08(i,j){capture08();const a=activeWorkout.exercises;if(j<0||j>=a.length)return;const [e]=a.splice(i,1);a.splice(j,0,e);closeModal();renderWorkoutEditor();}
+function exerciseMenu08(i){capture08();const e=activeWorkout.exercises[i];modal(esc(e.name),`<div class="stack" style="margin-top:14px"><div class="formgrid"><div class="field"><label>Min reps</label><input type="number" min="1" max="100" value="${e.repMin??5}" onchange="setRepRange(${i},'min',this.value)"></div><div class="field"><label>Max reps</label><input type="number" min="1" max="100" value="${e.repMax??8}" onchange="setRepRange(${i},'max',this.value)"></div></div><button class="btn secondary" ${i===0?'disabled':''} onclick="move08(${i},${i-1})">↑ Move up</button><button class="btn secondary" ${i===activeWorkout.exercises.length-1?'disabled':''} onclick="move08(${i},${i+1})">↓ Move down</button><button class="btn secondary danger" onclick="capture08();removeExercise(${i})">Remove exercise</button><button class="btn full" onclick="closeModal();renderWorkoutEditor()">Done</button></div>`);}
+renderWorkoutEditor=function(){const w=activeWorkout;if(!w)return;
+modal('Log workout',`<div class="formgrid"><div class="field"><label>Session</label><input id="wname" value="${esc(w.name)}"></div><div class="field"><label>Date</label><input id="wdate" type="date" value="${esc(w.date)}"></div></div>
+<div id="exerciseList">${w.exercises.map((e,i)=>`<div class="card" style="margin:10px 0"><div class="row between"><button class="grip08" aria-label="Reorder exercise" data-grip="${i}" onclick="exerciseMenu08(${i})">⠿</button><strong style="flex:1">${esc(e.name)}</strong><button class="iconbtn" style="width:34px;height:34px" aria-label="Exercise settings" onclick="exerciseMenu08(${i})">•••</button></div>
+<div class="notice">Target ${e.repMin??5}–${e.repMax??8} reps</div>
+${e.recommendation?`<div class="notice" style="margin:8px 0;color:var(--accent2)">${e.recommendation.status==='increase'?`Consider ${e.recommendation.weight} kg for normal sets. <button class="btn small secondary" onclick="capture08();applyRecommendedWeight(${i})">Apply</button>`:esc(e.recommendation.message)}</div>`:''}
+<div class="row notice" style="margin-top:10px;display:grid;grid-template-columns:42px 25px 1fr 1fr .7fr;gap:6px"><span>Set</span><span>Q</span><span>kg</span><span>Reps</span><span>RIR</span></div>
+${e.sets.map((s,j)=>{const type=kind08(s),tag=({normal:String(j+1),backoff:'BO',drop:'DROP',warmup:'WU'})[type]||String(j+1);return `<div class="row" style="display:grid;grid-template-columns:42px 25px 1fr 1fr .7fr;gap:6px;margin:6px 0"><button class="setlabel08" onclick="setTypeMenu08(${i},${j})" title="Change set type or remove">${tag}</button><button class="qualitybtn ${s.quality||''}" aria-label="Set quality ${s.quality||'unrated'}" onclick="capture08();cycleQuality(${i},${j})"></button>${['weight','reps','rir'].map(k=>`<input class="input08" aria-label="${k}" type="number" min="0" step="${k==='weight'?'0.5':'1'}" value="${esc(s[k]??'')}" placeholder="—" oninput="setValue(${i},${j},'${k}',this.value)">`).join('')}</div>`}).join('')}
+<button class="btn small secondary" style="margin-top:6px" onclick="setMenu08(${i})">＋ Add set</button></div>`).join('')}</div>
+<button class="btn secondary full" onclick="capture08();addExercise()">＋ Add exercise</button><div class="field"><label>Session notes</label><textarea id="wnotes" rows="2" placeholder="Optional">${esc(w.notes)}</textarea></div><div class="notice">Tap quality dot to cycle: green → amber → red → blank. Tap set label for options. Hold and drag ⠿ to reorder; or use the menu.</div><button class="btn full" onclick="saveWorkout()">Save workout</button>`);
+ document.querySelectorAll('[data-grip]').forEach(h=>{h.addEventListener('pointerdown',ev=>{if(ev.pointerType==='mouse'&&ev.button!==0)return;h.setPointerCapture(ev.pointerId);h.dataset.drag='';h._y=ev.clientY;});h.addEventListener('pointermove',ev=>{if(h.hasPointerCapture(ev.pointerId)&&Math.abs(ev.clientY-h._y)>10)h.dataset.drag='yes';});h.addEventListener('pointerup',ev=>{if(h.dataset.drag==='yes'){const cards=[...document.querySelectorAll('#exerciseList > .card')];let j=cards.findIndex(c=>{const r=c.getBoundingClientRect();return ev.clientY>=r.top&&ev.clientY<=r.bottom});if(j>=0)move08(Number(h.dataset.grip),j);h.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation()},{once:true,capture:true});}});});
+};
+function setTypeMenu08(i,j){capture08();const s=activeWorkout.exercises[i].sets[j];modal('Set options',`<div class="stack" style="margin-top:12px">${[['normal','Normal'],['backoff','Back-off'],['drop','Drop'],['warmup','Warm-up']].map(([t,l])=>`<button class="btn secondary" onclick="changeType08(${i},${j},'${t}')">${l}${kind08(s)===t?' ✓':''}</button>`).join('')}<button class="btn secondary danger" onclick="deleteSet08(${i},${j})">Remove set</button></div>`);}
+function changeType08(i,j,t){const s=activeWorkout.exercises[i].sets[j];s.type=t;s.drop=t==='drop';closeModal();renderWorkoutEditor();}
+function deleteSet08(i,j){activeWorkout.exercises[i].sets.splice(j,1);closeModal();renderWorkoutEditor();}
+// Keep special set types when reusing a previous session.
+const startBase08=startWorkout;
+startWorkout=function(name){startBase08(name);activeWorkout.exercises.forEach(e=>{const prev=previousExercise(e.name);if(prev&&prev.sets.length===e.sets.length)e.sets.forEach((s,i)=>{s.type=kind08(prev.sets[i]);s.drop=s.type==='drop';});});renderWorkoutEditor();};
+const oldView08=viewWorkout;
+viewWorkout=function(id){oldView08(id);const w=state.workouts.find(x=>x.id===id);if(!w)return;const items=document.querySelectorAll('#modalroot .item');items.forEach((el,i)=>{const e=w.exercises[i];if(!e)return;const small=el.querySelector('small');if(small)small.textContent=e.sets.map((s,j)=>`${kind08(s)==='normal'?'Set '+(j+1):kind08(s)}: ${s.weight||'—'} × ${s.reps||'—'}${s.rir!==''?' · RIR '+s.rir:''}${s.quality?' · '+s.quality:''}`).join(' | ');});};
+// Ensure warm-ups and back-offs are never changed by Apply.
+applyRecommendedWeight=function(i){capture08();const e=activeWorkout.exercises[i];if(!e.recommendation||e.recommendation.status!=='increase')return;e.sets.forEach(s=>{if(kind08(s)==='normal')s.weight=String(e.recommendation.weight)});renderWorkoutEditor();};
+const style08=document.createElement('style');style08.textContent='.input08{width:100%;min-width:0;padding:8px 2px;text-align:center;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--text);font-size:16px}.setlabel08,.grip08{border:0;background:transparent;color:var(--muted);font-weight:700;font-size:11px;padding:5px}.grip08{touch-action:none;font-size:21px;cursor:grab}.qualitybtn{width:22px;height:22px}';document.head.appendChild(style08);
 </script></body></html>
